@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeFrame · Reels</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5fa;color:#04123f;font:15px Arial,sans-serif}
+header,section,.row{display:flex;align-items:center;gap:12px}header{background:#04123f;color:white;padding:18px 5%;font-size:22px;letter-spacing:-1px}header span{margin-left:auto;font:13px monospace;letter-spacing:0}
+section{justify-content:center;gap:5vw;padding:26px 12px;flex-wrap:wrap}
+#stage{width:min(92vw,42vh,440px);aspect-ratio:9/16;position:relative;overflow:hidden;background:radial-gradient(ellipse at 70% 30%,#82abff,transparent 50%),linear-gradient(145deg,#04123f,#4365cb 52%,#091739);box-shadow:0 12px 32px #04123f25}
+video,#bg,svg,#layers{position:absolute;width:100%;height:100%;object-fit:cover;inset:0}
+svg{pointer-events:none}.item{position:absolute;transform:translate(-50%,-50%);white-space:pre;line-height:1.16;font-weight:bold;text-align:center;cursor:grab;touch-action:none;user-select:none}
+.active{outline:2px solid #fff;outline-offset:3px}.bad{outline:3px solid #ff4959}
+aside{width:min(94vw,350px);padding:22px;border-radius:20px;background:white;box-shadow:0 6px 24px #04123f0a}
+button,.btn,input,select,textarea{font:inherit;color:inherit;border:0;border-radius:9px;padding:11px;background:#edf1fa;min-width:0;width:100%}
+button,.btn{display:block;text-align:center;cursor:pointer;font-weight:bold}button:hover,.btn:hover{filter:brightness(.93)}.primary{background:#04123f;color:white;padding:14px}
+.row>*{flex:1}p,.row,textarea,select{margin:10px 0}textarea{resize:vertical;display:block}input[type=checkbox]{width:auto;accent-color:#04123f}
+small,label,p{font-size:13px;line-height:1.5}h2{font-size:17px;margin:18px 0 8px}#status{padding:10px;border-radius:9px;background:#def9ef;color:#00664d;font-weight:bold}#status.warn{background:#ffe5e8;color:#ad1734}
+#remove{color:#ac2044}#transport{max-width:100%}#time{padding:0}figure{margin:0;width:min(92vw,42vh,440px)}
+[hidden]{display:none!important}
+</style>
+<header><b>⛶ &nbsp;SafeFrame</b><span>REELS · 1080 × 1920</span></header>
+<section><figure><div id="stage">
+<img id="bg" hidden alt=""><video id="vid" playsinline hidden></video>
+<div id="layers"></div>
+<svg id="mask" viewBox="0 0 1080 1920"><path fill="#ffb632" fill-opacity=".29" fill-rule="evenodd" d="M0 0H1080V1920H0Z M54 231H1026V1092H943V1548H54Z"/>
+<path fill="none" stroke="#ffdf91" stroke-width="4" stroke-dasharray="16 10" d="M54 231H1026V1092H943V1548H54Z"/></svg></div>
+<div class="row" id="transport" hidden><button id="play">▶ / Ⅱ</button><input id="time" type="range" min="0" step=".01" value="0" aria-label="Время"></div>
+<p>Перетащи слой на холсте. Жёлтым отмечена зона интерфейса.</p></figure>
+<aside>
+<label class="btn primary">Открыть видео или фото<input hidden type="file" id="file" accept="image/*,video/*"></label>
+<p><label><input id="toggle" type="checkbox" checked> Показать маску Reels</label></p>
+<h2>Слои</h2>
+<div class="row"><button id="add">＋ Текст</button><label class="btn">＋ Картинка<input hidden type="file" id="picture" accept="image/*"></label></div>
+<select id="list" aria-label="Выбрать слой"></select>
+<div id="edit">
+<textarea id="words" rows="2" aria-label="Текст"></textarea>
+<div class="row"><label>X · центр<input id="xx" type="number" min="0" max="1080"></label><label>Y · центр<input id="yy" type="number" min="0" max="1920"></label></div>
+<label><span id="sizeLabel"></span><input id="size" type="range" min="12"></label>
+<div class="row"><button id="center">По центру</button><button id="remove">Удалить</button></div>
+</div>
+<p id="status" role="status"></p>
+<small>Файлы остаются на устройстве. После перезагрузки слои исчезнут.</small>
+</aside></section>
+<script>
+const $=id=>document.getElementById(id), stage=$('stage'), list=$('list'), v=$('vid')
+let current, serial=0, drag
+const scale=()=>stage.clientWidth/1080
+const all=()=>Array.from($('layers').children)
+function draw(){
+ const k=scale(), warnings=[]
+ for(const el of all()){
+  const {x,y,size,img,id}=el.data
+  el.style.left=x*k+'px'
+  el.style.top=y*k+'px'
+  el.style[img?'width':'fontSize']=size*k+'px'
+  el.classList.toggle('active',el===current)
+  const rect=el.getBoundingClientRect(), w=rect.width/k/2,h=rect.height/k/2
+  const bad=x-w<54||y-h<231||y+h>1548||x+w>(y+h>1092?943:1026)
+  el.classList.toggle('bad',bad)
+  if(bad)warnings.push(id)
+ }
+ $('status').classList.toggle('warn',!!warnings.length)
+ $('status').textContent=warnings.length?'За границей маски · № '+warnings.join(', '):current?'✓ Все слои в безопасной зоне':'Добавь текст или картинку'
+}
+function select(el){
+ current=el
+ $('edit').hidden=list.hidden=!el
+ if(el){
+ const d=el.data
+ list.value=d.id
+ $('words').hidden=d.img
+ $('words').value=el.textContent
+ $('size').max=d.img?1080:200
+ $('size').value=d.size
+ move(d.x,d.y)
+ resize()
+ }else draw()
+}
+function move(x,y){
+ const d=current.data
+ $('xx').value=d.x=Math.max(0,Math.min(1080,Math.round(x)))
+ $('yy').value=d.y=Math.max(0,Math.min(1920,Math.round(y)))
+ draw()
+}
+function resize(){
+ const d=current.data
+ d.size=+$('size').value
+ $('sizeLabel').textContent=(d.img?'Ширина':'Шрифт')+' · '+d.size+' px'
+ draw()
+}
+function add(img=null,title='Новый текст'){
+ const el=img||document.createElement('div')
+ el.className='item'
+ el.draggable=false
+ if(!img){
+ el.textContent=title
+ el.style.cssText='color:white;background:#04123f;padding:.16em .32em .2em;border-radius:.16em'
+ }
+ el.data={id:++serial,x:540,y:800+all().length%5*140,size:img?400:76,img:!!img}
+ list.add(new Option('№ '+serial+' · '+title,serial))
+ $('layers').append(el)
+ el.onpointerdown=e=>{
+ select(el)
+ el.setPointerCapture(e.pointerId)
+ drag={el,x:e.clientX,y:e.clientY,...el.data}
+ }
+ el.onpointermove=e=>{
+ if(drag?.el===el&&el.hasPointerCapture(e.pointerId))move(drag.x+(e.clientX-drag.x)/scale(),drag.y+(e.clientY-drag.y)/scale())
+ }
+ el.onlostpointercapture=()=>drag=null
+ select(el)
+}
+$('add').onclick=()=>add()
+list.onchange=()=>select(all()[list.selectedIndex])
+$('words').oninput=e=>{
+ current.textContent=e.target.value||' '
+ list.selectedOptions[0].text='№ '+current.data.id+' · '+current.textContent.slice(0,30)
+ draw()
+}
+$('xx').onchange=$('yy').onchange=()=>move(+$('xx').value,+$('yy').value)
+$('size').oninput=resize
+$('center').onclick=()=>move(540,960)
+$('remove').onclick=()=>{
+ list.remove(list.selectedIndex)
+ current.remove()
+ select(all().at(-1))
+}
+$('toggle').onchange=e=>$('mask').style.display=e.target.checked?'':'none'
+for(const id of ['file','picture'])$(id).onchange=async e=>{
+ const f=e.target.files[0]
+ if(!f)return
+ e.target.value=''
+ const url=URL.createObjectURL(f)
+ if(id==='file'&&f.type.startsWith('video')){
+ v.pause()
+ if(v.src)URL.revokeObjectURL(v.src)
+ v.src=url
+ v.hidden=$('transport').hidden=false
+ $('bg').hidden=true
+ return
+ }
+ const img=new Image()
+ img.src=url
+ try{
+ await img.decode()
+ if(id==='picture')add(img,f.name)
+ else{
+ v.pause()
+ v.hidden=$('transport').hidden=true
+ $('bg').src=url
+ $('bg').hidden=false
+ }
+ }catch{alert('Не удалось открыть изображение. Попробуй PNG или JPG.')}
+ finally{if(id==='picture')URL.revokeObjectURL(url)}
+}
+v.onerror=()=>alert('Не удалось открыть видео. Попробуй MP4 H.264.')
+v.onloadedmetadata=()=>$('time').max=v.duration
+v.ontimeupdate=()=>$('time').value=v.currentTime
+$('time').oninput=e=>v.currentTime=+e.target.value
+$('play').onclick=()=>v.paused?v.play():v.pause()
+new ResizeObserver(draw).observe(stage)
+add(null,'Твой заголовок')
+move(540,960)
+</script></html>
